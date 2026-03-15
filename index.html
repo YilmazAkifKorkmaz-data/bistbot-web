@@ -3,57 +3,87 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BistBot Pro Panel</title>
+    <title>BistBot Terminal</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://unpkg.com/lightweight-charts@3.8.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #0f172a; color: white; margin: 0; padding: 20px; overflow-x: hidden; }
-        .header { text-align: center; padding-bottom: 20px; border-bottom: 1px solid #1e293b; }
-        .card { background: #1e293b; border-radius: 16px; padding: 15px; margin-top: 20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
-        .price-row { display: flex; justify-content: space-between; align-items: center; }
-        .symbol { font-weight: bold; font-size: 1.2rem; color: #38bdf8; }
-        .price { font-size: 1.1rem; }
-        .chart-container { height: 300px; margin-top: 20px; border-radius: 12px; overflow: hidden; }
-        button { width: 100%; background: #38bdf8; color: #0f172a; border: none; padding: 12px; border-radius: 10px; font-weight: bold; margin-top: 20px; cursor: pointer; }
+        body { background: #0b0e11; color: #eaecef; font-family: sans-serif; margin: 0; padding: 10px; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; }
+        .card { background: #181a20; border: 1px solid #2b3139; padding: 10px; border-radius: 8px; margin-bottom: 8px; }
+        .row { display: flex; gap: 5px; margin-bottom: 5px; }
+        input { flex: 1; background: #0b0e11; border: 1px solid #2b3139; color: white; padding: 8px; border-radius: 5px; outline: none; font-size: 12px; }
+        button { background: #2962ff; color: white; border: none; padding: 8px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        .chart-wrap { flex: 1; position: relative; border: 1px solid #2b3139; border-radius: 8px; overflow: hidden; }
+        #tvchart { position: absolute; width: 100%; height: 100%; }
+        .kz-text { font-weight: bold; }
     </style>
 </head>
 <body>
-    <div class="header">
-        <h2>📊 BistBot Pro</h2>
-        <p id="user-name">Hoş geldin!</p>
+    <div id="spk-list" class="card" style="font-size:11px; border-color:#f0b90b">SPK Bültenleri Yükleniyor...</div>
+
+    <div class="row">
+        <input type="text" id="sInp" placeholder="Hisse (Örn: AKHAN)">
+        <button onclick="loadSym(document.getElementById('sInp').value)">Ara</button>
     </div>
 
-    <div class="card">
-        <div class="price-row">
-            <span class="symbol">BIST 100</span>
-            <span class="price">9.124,50 <small style="color: #4ade80;">+%1.4</small></span>
+    <div class="card" style="border-color:#26a69a">
+        <b style="color:#26a69a">📁 PORTFÖY EKLE</b>
+        <div class="row" style="margin-top:5px;">
+            <input type="number" id="pAmt" placeholder="Adet">
+            <input type="number" id="pCst" placeholder="Maliyet">
+            <button style="background:#26a69a" onclick="saveP()">Ekle</button>
         </div>
-        <div class="chart-container">
-            <div class="tradingview-widget-container" style="height:100%;width:100%">
-                <div id="tradingview_chart"></div>
-                <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-                <script type="text/javascript">
-                new TradingView.MediumWidget({
-                  "symbols": [["BIST:THYAO|1D"],["BIST:SASA|1D"],["BIST:ASELS|1D"]],
-                  "chartOnly": false, "width": "100%", "height": "100%", "locale": "tr",
-                  "colorTheme": "dark", "gridLineColor": "rgba(42, 46, 57, 0)",
-                  "fontColor": "#787b86", "trendLineColor": "#38bdf8",
-                  "underLineColor": "rgba(56, 189, 248, 0.15)", "isTransparent": true,
-                  "autosize": true, "container_id": "tradingview_chart"
-                });
-                </script>
-            </div>
+        <div style="margin-top:8px; display:flex; justify-content:space-between;">
+            <span>Değer: <b id="tVal">0</b> ₺</span>
+            <span>K/Z: <b id="tPrf" class="kz-text">0</b> ₺</span>
         </div>
     </div>
 
-    <button onclick="Telegram.WebApp.close()">Paneli Kapat</button>
+    <div style="margin-bottom:5px;">Grafik: <b id="curSym" style="color:#2962ff">THYAO</b></div>
+    <div class="chart-wrap"><div id="tvchart"></div></div>
 
     <script>
-        // Telegram kullanıcı adını alalım
-        const user = window.Telegram.WebApp.initDataUnsafe?.user;
-        if (user) {
-            document.getElementById('user-name').innerText = `Hoş geldin, ${user.first_name}!`;
+        let chart, candleSeries;
+        const cid = new URLSearchParams(window.location.search).get('chat_id');
+
+        document.addEventListener("DOMContentLoaded", function() {
+            const container = document.getElementById('tvchart');
+            chart = LightweightCharts.createChart(container, { layout: { backgroundColor: '#0b0e11', textColor: '#d1d4dc' }, grid: { vertLines: { color: '#181a20' }, horzLines: { color: '#181a20' } } });
+            candleSeries = chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350' });
+            new ResizeObserver(() => chart.applyOptions({ width: container.clientWidth, height: container.clientHeight })).observe(container);
+            loadSym('THYAO'); fetchSPK(); refreshSum();
+        });
+
+        async function loadSym(sym) {
+            if(!sym) return;
+            document.getElementById('curSym').innerText = sym.toUpperCase();
+            const res = await fetch(`http://127.0.0.1:5000/api/chart?symbol=${sym}`);
+            const data = await res.json();
+            candleSeries.setData(data);
+            chart.timeScale().fitContent();
         }
-        window.Telegram.WebApp.ready();
+
+        async function saveP() {
+            const s = document.getElementById('curSym').innerText;
+            const a = document.getElementById('pAmt').value;
+            const c = document.getElementById('pCst').value;
+            await fetch(`http://127.0.0.1:5000/api/add-portfolio?symbol=${s}&amount=${a}&cost=${c}`);
+            alert("Portföy Güncellendi!");
+            refreshSum();
+        }
+
+        async function refreshSum() {
+            const res = await fetch('http://127.0.0.1:5000/api/get-portfolio-summary');
+            const data = await res.json();
+            document.getElementById('tVal').innerText = data.total_value;
+            document.getElementById('tPrf').innerText = data.total_profit;
+            document.getElementById('tPrf').style.color = data.total_profit >= 0 ? '#26a69a' : '#ef5350';
+        }
+
+        async function fetchSPK() {
+            const res = await fetch('http://127.0.0.1:5000/api/spk-bulten');
+            const data = await res.json();
+            document.getElementById('spk-list').innerHTML = data.map(b => `<a href="${b.link}" target="_blank" style="color:#eaecef; text-decoration:none; display:block;">• ${b.baslik}</a>`).join('');
+        }
     </script>
 </body>
 </html>
